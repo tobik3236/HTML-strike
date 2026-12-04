@@ -108,7 +108,8 @@ const G0=G.map(r=>r.slice());
 const smokes=[],fires=[];
 const B=(x,z)=>G[z/CS|0]?.[x/CS|0]!==0;
 const los=(a,b,c,d)=>{const n=Math.hypot(c-a,d-b)/.5;for(let i=1;i<n;i++){const x=a+(c-a)*i/n,z=b+(d-b)*i/n;if(B(x,z))return false;for(const k of smokes)if(Math.hypot(x-k.x,z-k.z)<k.r)return false}return true};
-const ray=(o,d,max)=>{for(let s=.3;s<max;s+=.3){const x=o.x+d.x*s,y=o.y+d.y*s,z=o.z+d.z*s;if(y<gh(x,z))return s;if(y<HH[G[z/CS|0]?.[x/CS|0]??1])return s}return Infinity};
+const rayWorld=(o,d,max)=>{const step=.2;for(let s=.2;s<max;s+=step){const x=o.x+d.x*s,y=o.y+d.y*s,z=o.z+d.z*s;const ix=x/CS|0,iz=z/CS|0;if(ix<0||iz<0||ix>=N||iz>=N)return s;const flY=gh(x,z);if(y<flY)return s;if(G[iz][ix]!==0&&y<flY+3.2)return s}return Infinity};
+const ray=rayWorld;
 // ---- рендер, свет, небо ----
 const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,touch?1.25:1.5));ren.setSize(innerWidth,innerHeight);ren.outputEncoding=THREE.sRGBEncoding;ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFSoftShadowMap;ren.autoClear=false;document.body.prepend(ren.domElement);
 const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.3,300);cam.rotation.order='YXZ';
@@ -525,12 +526,26 @@ function shoot(){if(pl.hp<=0)return;const w=W[cur];if(w.kn){knife(false);return}
  w.m--;fireSeq++;gt=w.rate;rec=1;fl2=.05;burst=Math.min(burst+1,10);const sp=spread(w)*(w.pel>1?4:1)+(w.pel>1?.02:0);
  vp+=w.rk*(1+burst*.08);vy+=(Math.random()-.5)*.006;sfx(w.snd,w.aw?.4:.16,w.al<20?.25:.5,1);alertBots(w.al);
  cam.updateMatrixWorld();for(let i=0;i<w.pel;i++)bullet(w,sp);if(shotHits.length){hq.push({id:++hitSeq,l:shotHits,w:cur,ts:performance.now()});shotHits=[]}}
+function applyDamageHp(curHp,curAr,dmg,isHead){
+ const raw=isHead?dmg*4:dmg;
+ const armorAbsorb=curAr>0?raw*.35:0;
+ const toArmor=Math.min(curAr,armorAbsorb);
+ const toHp=Math.max(0,raw-toArmor);
+ return{hp:curHp-toHp,ar:curAr-toArmor,dealt:toHp}}
 function bullet(w,sp){const f=new V();cam.getWorldDirection(f);const r=new V().crossVectors(f,cam.up).normalize(),u=new V().crossVectors(r,f),
  d=f.clone().addScaledVector(r,(Math.random()-.5)*2*sp).addScaledVector(u,(Math.random()-.5)*2*sp).normalize();
- rc.set(cam.position,d);const h=rc.intersectObjects([...bots.filter(b=>!b.dead).map(b=>b.g),...Object.values(remotes).filter(q=>!q.dead&&q.tm!==TM()).map(q=>q.b.g)],true).find(x=>{const o=x.object.userData.bot;if(!o)return true;const gp=o.g.position;return Math.hypot(x.point.x-gp.x,x.point.z-gp.z)<=(x.object.userData.head?HIT_R_HEAD:HIT_R_BODY)}),wd=ray(cam.position,d,150);
- if(h&&h.distance<wd){const b=h.object.userData.bot,hd=h.object.userData.head,rm=h.object.userData.rem;if(rm){shotHits.push([rm,Math.round(hd?w.dmg*4:w.dmg),hd?1:0]);b.hp=100}else b.hp-=hd?w.dmg*4:w.dmg;b.hit=.12;b.al=1;puff(h.point,0xaa1111);hmk=.18;sfx(hd?3500:1800,.05,.12);
-  if(b.hp<=0){b.dead=.001;kills++;money=Math.min(16000,money+w.rw);kill('Вы',b.nm,wlab(cur),hd,w.rw);sfx(300,.25,.25)}}
- else if(wd<150)puff(cam.position.clone().addScaledVector(d,wd),0xd9c9a0)}
+ const activeBots=bots.filter(b=>!b.dead),enemyRems=Object.values(remotes).filter(q=>!q.dead&&q.tm!==TM());
+ rc.set(cam.position,d);rc.near=.05;rc.far=180;
+ const hits=rc.intersectObjects([...activeBots.map(b=>b.g),...enemyRems.map(q=>q.b.g)],true),wd=rayWorld(cam.position,d,180);
+ const h=hits.find(x=>{if(x.distance>=wd)return false;const o=x.object.userData.bot;if(!o)return true;const gp=o.g.position,hd=!!x.object.userData.head;
+  const horizOk=Math.hypot(x.point.x-gp.x,x.point.z-gp.z)<=(hd?HIT_R_HEAD+.08:HIT_R_BODY+.08);
+  const vertOk=hd?(x.point.y>=gp.y+1.45&&x.point.y<=gp.y+2.05):(x.point.y>=gp.y&&x.point.y<=gp.y+1.95);return horizOk&&vertOk});
+ if(h){const b=h.object.userData.bot,hd=!!h.object.userData.head,rm=h.object.userData.rem,dmgVal=Math.round(hd?w.dmg*4:w.dmg);
+  if(rm){shotHits.push([rm,dmgVal,hd?1:0])}
+  else if(b&&!b.dead){const res=applyDamageHp(b.hp,b.ar||0,w.dmg,hd);b.hp=res.hp;b.ar=res.ar||0;b.hit=.12;b.al=1;
+   if(b.hp<=0){b.dead=.001;kills++;money=Math.min(16000,money+w.rw);kill('Вы',b.nm,wlab(cur),hd,w.rw);sfx(300,.25,.25)}}
+  puff(h.point,0xaa1111);hmk=.18;sfx(hd?3500:1800,.05,.12)}
+ else if(wd<180)puff(cam.position.clone().addScaledVector(d,wd),0xd9c9a0)}
 const gm=new THREE.Mesh(new THREE.SphereGeometry(.09,12,10),new THREE.MeshStandardMaterial({color:0x3b5a2a,roughness:.6}));
 {const sm=new THREE.MeshStandardMaterial({color:0x9a9da2,metalness:.8,roughness:.35}),ad=(m,x,y,z,rx,ry)=>{m.position.set(x,y,z);if(rx)m.rotation.x=rx;if(ry)m.rotation.y=ry;gm.add(m)};
  ad(new THREE.Mesh(new THREE.CylinderGeometry(.03,.035,.05,10),sm),0,.1,0);ad(new THREE.Mesh(new THREE.BoxGeometry(.018,.012,.1),sm),.035,.1,.04,.25);ad(new THREE.Mesh(new THREE.TorusGeometry(.026,.006,6,12),sm),-.04,.11,0,0,Math.PI/2);
@@ -541,7 +556,7 @@ function detonate(g){const p=g.p,o=g.rem||null;if(g.k=='he')boom(p,o);else if(g.
 function spawnG(k,p,v,t,peer,id){const m=gm.clone();m.material=m.material.clone();m.material.color.setHex(GCOL[k]);m.castShadow=true;scene.add(m);gr.push({m,k,p:new V(...p),v:new V(...v),t,rem:peer,id})}
 function toggleKnife(){if(state!=1)return;cur=cur==KI?(inv.pri>=0?inv.pri:inv.sec):KI;rl=0;swT=.35;ads=false;sfx(1000,.04,.15)}
 function knife(heavy){gt=heavy?.9:.5;kt=.3;sfx(heavy?700:900,.08,.18);cam.updateMatrixWorld();const f=new V();cam.getWorldDirection(f);rc.set(cam.position,f);
- const h=rc.intersectObjects([...bots.filter(b=>!b.dead).map(b=>b.g),...Object.values(remotes).filter(q=>!q.dead&&q.tm!==TM()).map(q=>q.b.g)],true)[0];if(!h||h.distance>2.6||h.distance>=ray(cam.position,f,3))return;
+ const h=rc.intersectObjects([...bots.filter(b=>!b.dead).map(b=>b.g),...Object.values(remotes).filter(q=>!q.dead&&q.tm!==TM()).map(q=>q.b.g)],true)[0];if(!h||h.distance>2.6||h.distance>=rayWorld(cam.position,f,3))return;
  const b=h.object.userData.bot,rm=h.object.userData.rem,back=Math.sin(b.g.rotation.y)*f.x+Math.cos(b.g.rotation.y)*f.z>.5,dmg=back?180:heavy?65:40,w=W[KI];
  if(rm){hq.push({id:++hitSeq,l:[[rm,dmg,0]],w:KI,ts:performance.now()});b.hp=100}else b.hp-=dmg;b.hit=.12;b.al=1;puff(h.point,0xaa1111);hmk=.18;sfx(1800,.05,.12);
  if(!rm&&b.hp<=0){b.dead=.001;kills++;money=Math.min(16000,money+w.rw);kill('Вы',b.nm,wlab(KI),0,w.rw);sfx(300,.25,.25)}}
@@ -736,7 +751,7 @@ function allyTick(dt){
  for(const a of al5){const g=a.g;if(a.dead){a.dead+=dt;g.rotation.x=-Math.min(1.55,a.dead*3.5);g.position.y=gh(a.x,a.z)+Math.min(.18,a.dead*.5);continue}
   let tg=null,td=48,sx=0,sz=0,spd=0,fa=a.fa;for(const e of bots){if(e.dead)continue;const d=Math.hypot(e.x-a.x,e.z-a.z);if(d<td&&los(a.x,a.z,e.x,e.z)){td=d;tg=e}}
   if(tg){const dx=tg.x-a.x,dz=tg.z-a.z;fa=Math.atan2(dx,dz);a.sd-=dt;if(a.sd<=0){a.sd=.6+Math.random();a.dir=Math.random()<.5?-1:1}sx=-dz/td*a.dir;sz=dx/td*a.dir;spd=1.8;
-   a.cd-=dt;if(a.cd<=0){a.cd=.25+Math.random()*.35;a.ft=.05;sfx(1300,.1,Math.max(.03,.3*(1-td/60)));if(Math.random()<Math.max(.12,.5-td/110)*DF.a*.8){tg.hp-=DF.d*2.2*(Math.random()<.2?3:1);tg.hit=.12;tg.al=1;if(tg.hp<=0){tg.dead=.001;kill(a.nm,tg.nm,'🔫 '+BW[al5.indexOf(a)%6],0)}}}}
+   a.cd-=dt;if(a.cd<=0){a.cd=.25+Math.random()*.35;a.ft=.05;sfx(1300,.1,Math.max(.03,.3*(1-td/60)));if(Math.random()<Math.max(.12,.5-td/110)*DF.a*.8){tg.hp-=DF.d*2.2*(Math.random()<.2?3:1);tg.hit=.12;tg.al=1;if(tg.hp<=0){tg.dead=.001;kill(a.nm,tg.nm,'🔫 '+(a.wn||BW[al5.indexOf(a)%6]),0)}}}}
   else{const d=Math.hypot(pl.x-a.x,pl.z-a.z);if(d>7){const[tx,tz]=steer(a);sx=tx;sz=tz;spd=3.4;fa=Math.atan2(tx,tz)}else{a.pt-=dt;if(a.wx==null||a.pt<=0||Math.hypot(a.wx-a.x,a.wz-a.z)<1)newWp(a);if(a.wx!=null){sx=a.wx-a.x;sz=a.wz-a.z;spd=1.2;fa=Math.atan2(sx,sz)}}}
   a.fa=fa;const l=Math.hypot(sx,sz)||1;if(spd)mover(a,sx/l*spd*dt,sz/l*spd*dt,BODY_R);
   let da=fa-g.rotation.y;da=Math.atan2(Math.sin(da),Math.cos(da));g.rotation.y+=da*Math.min(1,dt*10);const mv=spd>0?1:0;a.t+=dt*9*mv;a.ft-=dt;a.fm.visible=a.ft>0;const s=Math.sin(a.t)*.7*mv;g.position.set(a.x,gh(a.x,a.z)+Math.abs(Math.sin(a.t))*.05*mv,a.z);a.lL.rotation.x=s;a.lR.rotation.x=-s;a.hit-=dt;a.mats.forEach(m=>m.emissive.setHex(a.hit>0?0xff2200:0))}}
